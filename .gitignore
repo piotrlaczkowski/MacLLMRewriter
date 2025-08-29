@@ -1,0 +1,4 @@
+build
+.vscode-upload.json
+*.log
+*.dmg

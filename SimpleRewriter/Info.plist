@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>Simple Rewriter</string>
+    <key>CFBundleDisplayName</key>
+    <string>Simple Rewriter</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.piotr.SimpleRewriter</string>
+    <key>CFBundleVersion</key>
+    <string>1.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>This app needs to send events to other applications to copy and paste text.</string>
+    <key>NSAccessibilityUsageDescription</key>
+    <string>This app needs accessibility access to read and replace selected text in other applications.</string>
+</dict>
+</plist>
