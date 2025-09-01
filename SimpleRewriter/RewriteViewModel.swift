@@ -42,9 +42,7 @@ class RewriteViewModel: ObservableObject {
         return ["friendly professional", "neutral", "friendly", "formal", "concise", "persuasive", "casual", "academic"]
     }
 
-    var availableModels: [String] {
-        return ["qwen2.5:latest", "llama3.2:latest", "mistral:latest", "codellama:latest"]
-    }
+    @Published var availableModels: [String] = []
 
     private let ollamaService = OllamaService()
 
@@ -62,8 +60,6 @@ class RewriteViewModel: ObservableObject {
 
     init() {
         loadSettings()
-
-        // Sync compatibility properties
         writingStyle = tone
         selectedModel = model
 
@@ -75,6 +71,28 @@ class RewriteViewModel: ObservableObject {
         $selectedModel.sink { [weak self] newValue in
             self?.model = newValue
         }.store(in: &cancellables)
+
+        fetchOllamaModels()
+    }
+
+    func fetchOllamaModels() {
+        guard let url = URL(string: "\(baseUrl)/api/tags") else { return }
+        let task = URLSession.shared.dataTask(with: url) { [weak self] data, response, error in
+            guard let data = data, error == nil else { return }
+            do {
+                if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let models = json["models"] as? [[String: Any]] {
+                    let names = models.compactMap { $0["name"] as? String }
+                    DispatchQueue.main.async {
+                        self?.availableModels = names
+                        if let first = names.first, self?.selectedModel == "" || !(self?.availableModels.contains(self?.selectedModel ?? "") ?? false) {
+                            self?.selectedModel = first
+                        }
+                    }
+                }
+            } catch {}
+        }
+        task.resume()
     }
 
     private var cancellables = Set<AnyCancellable>()
