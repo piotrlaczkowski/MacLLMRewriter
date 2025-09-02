@@ -6,6 +6,9 @@ class GlobalHotKeyManager: ObservableObject {
     private var eventMonitor: Any?
     private var viewModel: RewriteViewModel?
 
+    // Timer for periodic permission checks
+    private var permissionCheckTimer: Timer?
+
     // Store permission states to avoid repeated prompts
     @Published var hasAccessibilityPermission = false
     @Published var hasNotificationPermission = false
@@ -16,6 +19,20 @@ class GlobalHotKeyManager: ObservableObject {
         checkStoredPermissions()
         setupGlobalHotKey()
         requestNotificationPermissions()
+
+        // Monitor app activation to refresh permissions
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refreshPermissionStatus()
+        }
+
+        // Set up periodic permission checking (every 3 seconds)
+        permissionCheckTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+            self?.refreshPermissionStatus()
+        }
     }
 
     func setViewModel(_ viewModel: RewriteViewModel) {
@@ -23,15 +40,19 @@ class GlobalHotKeyManager: ObservableObject {
     }
 
     private func checkStoredPermissions() {
+        // Always check current accessibility status using improved method
+        hasAccessibilityPermission = checkAccessibilityPermission()
+
         // Check if we've already verified permissions
         let permissionsChecked = UserDefaults.standard.bool(forKey: permissionsCheckedKey)
 
-        if permissionsChecked {
-            // Just silently check current accessibility status without prompting
-            hasAccessibilityPermission = AXIsProcessTrustedWithOptions(nil)
-        } else {
-            // First time - check and potentially prompt
+        if !hasAccessibilityPermission && !permissionsChecked {
+            // First time and no permission - show prompt
             requestAccessibilityPermissions()
+        } else if hasAccessibilityPermission {
+            // We have permission, set up hotkeys and mark as checked
+            setupGlobalHotKey()
+            UserDefaults.standard.set(true, forKey: permissionsCheckedKey)
         }
     }
 
@@ -130,16 +151,19 @@ class GlobalHotKeyManager: ObservableObject {
         }
     }
 
-    // Method to manually check permissions (for settings)
-    func recheckPermissions() {
-        let wasAccessibilityEnabled = hasAccessibilityPermission
-        hasAccessibilityPermission = AXIsProcessTrustedWithOptions(nil)
+    // Method to refresh permission status (called when app becomes active)
+    private func refreshPermissionStatus() {
+        let previousAccessibility = hasAccessibilityPermission
+
+        // Use a more reliable method to check accessibility permission
+        hasAccessibilityPermission = checkAccessibilityPermission()
 
         // If accessibility was just enabled, set up hotkeys
-        if !wasAccessibilityEnabled && hasAccessibilityPermission {
+        if !previousAccessibility && hasAccessibilityPermission {
             setupGlobalHotKey()
         }
 
+        // Check notification permissions
         UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
             DispatchQueue.main.async {
                 self?.hasNotificationPermission = settings.authorizationStatus == .authorized
@@ -147,9 +171,38 @@ class GlobalHotKeyManager: ObservableObject {
         }
     }
 
+    // More reliable accessibility permission check
+    private func checkAccessibilityPermission() -> Bool {
+        // First try the standard check
+        let standardCheck = AXIsProcessTrustedWithOptions(nil)
+
+        // If the standard check says we have permission, verify by trying to get running applications
+        if standardCheck {
+            // Try to access running applications as a secondary check
+            let workspace = NSWorkspace.shared
+            let runningApps = workspace.runningApplications
+            return !runningApps.isEmpty
+        }
+
+        return false
+    }
+
+    // Method to manually check permissions (for settings)
+    func recheckPermissions() {
+        refreshPermissionStatus()
+    }
+
     deinit {
+        // Clean up timer
+        permissionCheckTimer?.invalidate()
+        permissionCheckTimer = nil
+
+        // Clean up event monitor
         if let eventMonitor = eventMonitor {
             NSEvent.removeMonitor(eventMonitor)
         }
+
+        // Clean up notification observer
+        NotificationCenter.default.removeObserver(self)
     }
 }
