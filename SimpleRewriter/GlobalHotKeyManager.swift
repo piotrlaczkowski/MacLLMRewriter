@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import UserNotifications
 
 class GlobalHotKeyManager: ObservableObject {
     private var eventMonitor: Any?
@@ -7,6 +8,7 @@ class GlobalHotKeyManager: ObservableObject {
 
     init() {
         setupGlobalHotKey()
+        requestNotificationPermissions()
     }
 
     func setViewModel(_ viewModel: RewriteViewModel) {
@@ -33,17 +35,26 @@ class GlobalHotKeyManager: ObservableObject {
     }
 
     private func showQuickRewritePopup() {
-        // Show a nice notification that the rewrite is starting
-        let notification = NSUserNotification()
-        notification.title = "Simple Rewriter"
-        notification.informativeText = "Rewriting selected text..."
-        notification.soundName = NSUserNotificationDefaultSoundName
+        // Show a modern notification
+        let content = UNMutableNotificationContent()
+        content.title = "Simple Rewriter"
+        content.body = "Rewriting selected text..."
+        content.sound = UNNotificationSound.default
 
-        NSUserNotificationCenter.default.deliver(notification)
+        let request = UNNotificationRequest(identifier: "rewrite-start", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
 
         // Trigger the actual rewrite
         Task {
             await viewModel?.rewriteSelectedText()
+        }
+    }
+
+    private func requestNotificationPermissions() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
+            if let error = error {
+                print("Notification permission error: \(error)")
+            }
         }
     }
 
