@@ -279,27 +279,53 @@ struct ContentView: View {
                 Label("Rewritten Text", systemImage: "sparkles")
                     .font(.system(size: 16, weight: .semibold))
                 Spacer()
-                if !outputText.isEmpty { HStack(spacing: 8) { modernCopyButton; modernClearButton } }
+                if viewModel.isStreaming {
+                    HStack(spacing: 4) {
+                        Text("Streaming...")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.blue)
+                        ProgressView()
+                            .scaleEffect(0.6)
+                            .progressViewStyle(CircularProgressViewStyle(tint: .blue))
+                    }
+                } else if !displayText.isEmpty {
+                    HStack(spacing: 8) { modernCopyButton; modernClearButton }
+                }
             }
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 12)
                     .fill(.regularMaterial)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(.tertiary, lineWidth: 1))
                 ScrollView {
-                    Text(outputText.isEmpty ? "Rewritten text will appear here..." : outputText)
-                        .font(.system(size: 14, design: .monospaced))
-                        .foregroundStyle(outputText.isEmpty ? .tertiary : .primary)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                        .padding(16)
-                        .textSelection(.enabled)
+                    if viewModel.isStreaming && !viewModel.streamingOutput.isEmpty {
+                        // Show streaming text with markdown support
+                        MarkdownText(content: viewModel.streamingOutput)
+                            .padding(16)
+                    } else {
+                        Text(displayText.isEmpty ? "Rewritten text will appear here..." : displayText)
+                            .font(.system(size: 14, design: .monospaced))
+                            .foregroundStyle(displayText.isEmpty ? .tertiary : .primary)
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                            .padding(16)
+                            .textSelection(.enabled)
+                    }
                 }
             }
             .frame(minHeight: 120)
         }
     }
 
+    // Computed property to show either streaming or final output
+    private var displayText: String {
+        return viewModel.isStreaming ? viewModel.streamingOutput : outputText
+    }
+
     private var modernCopyButton: some View {
-        Button(action: { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(outputText, forType: .string) }) {
+        Button(action: {
+            let textToCopy = viewModel.isStreaming ? viewModel.streamingOutput : outputText
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(textToCopy, forType: .string)
+        }) {
             Image(systemName: "doc.on.doc").font(.system(size: 12, weight: .medium)).foregroundStyle(.blue)
                 .frame(width: 28, height: 28).background(.blue.opacity(0.1), in: Circle())
         }
@@ -307,7 +333,12 @@ struct ContentView: View {
     }
 
     private var modernClearButton: some View {
-        Button(action: { withAnimation(.easeInOut(duration: 0.2)) { outputText = "" } }) {
+        Button(action: {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                outputText = ""
+                viewModel.streamingOutput = ""
+            }
+        }) {
             Image(systemName: "trash").font(.system(size: 12, weight: .medium)).foregroundStyle(.red)
                 .frame(width: 28, height: 28).background(.red.opacity(0.1), in: Circle())
         }
@@ -318,12 +349,61 @@ struct ContentView: View {
     private var modernSettingsTab: some View {
         ScrollView {
             VStack(spacing: 24) {
+                modernPermissionsSection
                 modernConnectionSection
                 modernModelSection
                 modernPreferencesSection
                 modernHotkeySection
             }
             .padding(.top, 20)
+        }
+    }
+
+    private var modernPermissionsSection: some View {
+        ModernSettingsSection(title: "Permissions", icon: "lock.shield") {
+            VStack(spacing: 16) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Accessibility").font(.system(size: 14, weight: .medium))
+                        Text("Required for global text selection").font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(hotKeyManager.hasAccessibilityPermission ? .green : .red)
+                            .frame(width: 8, height: 8)
+                        Text(hotKeyManager.hasAccessibilityPermission ? "Granted" : "Required")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(hotKeyManager.hasAccessibilityPermission ? .green : .red)
+                    }
+                }
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Notifications").font(.system(size: 14, weight: .medium))
+                        Text("For quick rewrite feedback").font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(hotKeyManager.hasNotificationPermission ? .green : .orange)
+                            .frame(width: 8, height: 8)
+                        Text(hotKeyManager.hasNotificationPermission ? "Granted" : "Optional")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(hotKeyManager.hasNotificationPermission ? .green : .orange)
+                    }
+                }
+
+                if !hotKeyManager.hasAccessibilityPermission {
+                    ModernButton(title: "Open System Preferences", icon: "gear") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+                    }
+                }
+
+                ModernButton(title: "Refresh Permissions", icon: "arrow.clockwise") {
+                    hotKeyManager.recheckPermissions()
+                }
+            }
         }
     }
 
@@ -438,10 +518,25 @@ struct ContentView: View {
 
     private func performRewrite() {
         guard !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        Task {
-            let result = await viewModel.rewriteText(inputText)
-            await MainActor.run { outputText = result }
+
+        // Use streaming rewrite
+        viewModel.rewriteTextStream(inputText) { finalResult in
+            DispatchQueue.main.async {
+                outputText = finalResult
+            }
         }
+    }
+}
+
+// MARK: - Markdown Text View
+struct MarkdownText: View {
+    let content: String
+
+    var body: some View {
+        Text(content)
+            .font(.system(size: 14, design: .default))
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .textSelection(.enabled)
     }
 }
 

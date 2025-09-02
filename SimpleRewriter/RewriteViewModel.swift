@@ -11,6 +11,8 @@ class RewriteViewModel: ObservableObject {
     @Published var model = "qwen2.5:latest"
     @Published var baseUrl = "http://127.0.0.1:11434"
     @Published var isLoading = false
+    @Published var streamingOutput = ""
+    @Published var isStreaming = false
 
     // Custom prompt settings
     @Published var useCustomPrompt = false
@@ -96,6 +98,50 @@ class RewriteViewModel: ObservableObject {
     }
 
     private var cancellables = Set<AnyCancellable>()
+
+    func rewriteTextStream(_ inputText: String, onComplete: @escaping (String) -> Void) {
+        Task { @MainActor in
+            isStreaming = true
+            isLoading = true
+            streamingOutput = ""
+
+            do {
+                if useCustomPrompt && !customPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    // Use custom prompt with streaming
+                    try await ollamaService.rewriteTextWithCustomPromptStream(
+                        text: inputText,
+                        customPrompt: customPrompt,
+                        model: selectedModel,
+                        baseUrl: baseUrl
+                    ) { [weak self] updatedText in
+                        self?.streamingOutput = updatedText
+                    }
+                } else {
+                    // Use standard prompt with streaming
+                    try await ollamaService.rewriteTextStream(
+                        text: inputText,
+                        sourceLanguage: sourceLanguage,
+                        targetLanguage: targetLanguage,
+                        tone: useCustomPrompt && !customTone.isEmpty ? customTone : writingStyle,
+                        style: useCustomPrompt && !customStyle.isEmpty ? customStyle : style,
+                        task: task,
+                        model: selectedModel,
+                        baseUrl: baseUrl
+                    ) { [weak self] updatedText in
+                        self?.streamingOutput = updatedText
+                    }
+                }
+
+                onComplete(streamingOutput)
+            } catch {
+                streamingOutput = "Error: \(error.localizedDescription)"
+                onComplete(streamingOutput)
+            }
+
+            isStreaming = false
+            isLoading = false
+        }
+    }
 
     func rewriteText(_ inputText: String) async -> String {
         do {

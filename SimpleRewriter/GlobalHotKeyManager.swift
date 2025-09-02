@@ -6,7 +6,14 @@ class GlobalHotKeyManager: ObservableObject {
     private var eventMonitor: Any?
     private var viewModel: RewriteViewModel?
 
+    // Store permission states to avoid repeated prompts
+    @Published var hasAccessibilityPermission = false
+    @Published var hasNotificationPermission = false
+    private let permissionsCheckedKey = "GlobalHotKeyManager_PermissionsChecked"
+    private let accessibilityPermissionKey = "GlobalHotKeyManager_AccessibilityPermission"
+
     init() {
+        checkStoredPermissions()
         setupGlobalHotKey()
         requestNotificationPermissions()
     }
@@ -15,9 +22,22 @@ class GlobalHotKeyManager: ObservableObject {
         self.viewModel = viewModel
     }
 
+    private func checkStoredPermissions() {
+        // Check if we've already verified permissions
+        let permissionsChecked = UserDefaults.standard.bool(forKey: permissionsCheckedKey)
+
+        if permissionsChecked {
+            // Just silently check current accessibility status without prompting
+            hasAccessibilityPermission = AXIsProcessTrustedWithOptions(nil)
+        } else {
+            // First time - check and potentially prompt
+            requestAccessibilityPermissions()
+        }
+    }
+
     private func setupGlobalHotKey() {
-        // Request accessibility permissions
-        requestAccessibilityPermissions()
+        // Only set up if we have permission
+        guard hasAccessibilityPermission else { return }
 
         // Monitor for global key events
         eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -51,29 +71,78 @@ class GlobalHotKeyManager: ObservableObject {
     }
 
     private func requestNotificationPermissions() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
-            if let error = error {
-                print("Notification permission error: \(error)")
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+            DispatchQueue.main.async {
+                self?.hasNotificationPermission = settings.authorizationStatus == .authorized
+
+                if settings.authorizationStatus == .notDetermined {
+                    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
+                        DispatchQueue.main.async {
+                            self?.hasNotificationPermission = granted
+                        }
+                        if let error = error {
+                            print("Notification permission error: \(error)")
+                        }
+                    }
+                }
             }
         }
     }
 
     private func requestAccessibilityPermissions() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true]
-        let accessibilityEnabled = AXIsProcessTrustedWithOptions(options as CFDictionary)
+        let currentlyTrusted = AXIsProcessTrustedWithOptions(nil)
+        hasAccessibilityPermission = currentlyTrusted
 
-        if !accessibilityEnabled {
-            DispatchQueue.main.async {
-                let alert = NSAlert()
-                alert.messageText = "Accessibility Permission Required"
-                alert.informativeText = "Simple Rewriter needs accessibility permission to read and replace selected text. Please grant permission in System Preferences > Security & Privacy > Accessibility."
-                alert.alertStyle = .warning
-                alert.addButton(withTitle: "Open System Preferences")
-                alert.addButton(withTitle: "Cancel")
+        if !currentlyTrusted {
+            // Only prompt if we haven't checked before
+            let permissionsChecked = UserDefaults.standard.bool(forKey: permissionsCheckedKey)
 
-                if alert.runModal() == .alertFirstButtonReturn {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+            if !permissionsChecked {
+                DispatchQueue.main.async { [weak self] in
+                    let alert = NSAlert()
+                    alert.messageText = "Accessibility Permission Required"
+                    alert.informativeText = "Simple Rewriter needs accessibility permission to read and replace selected text globally. This permission is only requested once."
+                    alert.alertStyle = .informational
+                    alert.addButton(withTitle: "Grant Permission")
+                    alert.addButton(withTitle: "Skip for Now")
+
+                    let response = alert.runModal()
+
+                    // Mark that we've shown the prompt
+                    UserDefaults.standard.set(true, forKey: self?.permissionsCheckedKey ?? "")
+
+                    if response == .alertFirstButtonReturn {
+                        // Open accessibility settings with prompt
+                        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true]
+                        let accessibilityEnabled = AXIsProcessTrustedWithOptions(options as CFDictionary)
+                        self?.hasAccessibilityPermission = accessibilityEnabled
+
+                        if accessibilityEnabled {
+                            self?.setupGlobalHotKey()
+                        }
+                    }
                 }
+            }
+        } else {
+            // We have permission, set up hotkeys
+            setupGlobalHotKey()
+            UserDefaults.standard.set(true, forKey: permissionsCheckedKey)
+        }
+    }
+
+    // Method to manually check permissions (for settings)
+    func recheckPermissions() {
+        let wasAccessibilityEnabled = hasAccessibilityPermission
+        hasAccessibilityPermission = AXIsProcessTrustedWithOptions(nil)
+
+        // If accessibility was just enabled, set up hotkeys
+        if !wasAccessibilityEnabled && hasAccessibilityPermission {
+            setupGlobalHotKey()
+        }
+
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+            DispatchQueue.main.async {
+                self?.hasNotificationPermission = settings.authorizationStatus == .authorized
             }
         }
     }
